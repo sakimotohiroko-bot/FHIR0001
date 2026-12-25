@@ -50,6 +50,14 @@ function facilityName(e){var ref=e.serviceProvider||{};return ref.display||organ
 function text(id,value){document.getElementById(id).textContent=value;}
 function codeText(c){if(!c)return "";if(c.text)return c.text;var coding=(c.coding||[])[0];return coding&&(coding.display||coding.code)||"";}
 function dateOf(o){return o.effectiveDateTime||o.effectiveInstant||(o.effectivePeriod&&o.effectivePeriod.start)||o.issued||"";}
+function formatBirthDate(s){
+ if(!s)return "Not recorded";
+ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+ if(!m)return s;
+ var dt=new Date(Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3])));
+ if(dt.getUTCFullYear()!==Number(m[1])||dt.getUTCMonth()!==Number(m[2])-1||dt.getUTCDate()!==Number(m[3]))return s;
+ return m[3]+"-"+dt.toLocaleString("en-US",{month:"short",timeZone:"UTC"})+"-"+m[1];
+}
 function formatDate(s){if(!s)return "Date not recorded";var d=new Date(s);return isNaN(d.getTime())?s:d.toLocaleDateString("en-CA",{year:"numeric",month:"short",day:"numeric"});}
 function displayList(id,items,fn,source){var ul=document.getElementById(id);ul.replaceChildren();if(!items.length){var li=document.createElement("li");li.textContent=statusByType[source]==="unavailable"?"Data unavailable":"No records available";ul.appendChild(li);return;}items.forEach(function(x){var li=document.createElement("li");li.textContent=fn(x);ul.appendChild(li);});}
 function formatName(p){var n=(p.name||[]).find(function(x){return x.use==="official";})||(p.name||[])[0];return n?(n.text||((n.given||[]).join(" ")+" "+(n.family||"")).trim()):"Not recorded";}
@@ -59,7 +67,7 @@ function clinicalCode(r){return ((r.clinicalStatus||{}).coding||[]).map(function
 function activeCondition(r){var c=clinicalCode(r);return c.some(function(x){return ["active","recurrence","relapse"].includes(x);});}
 function currentMedication(r){return ["active","on-hold","intended"].includes(r.status);}
 function allergyLine(r){var reaction=(r.reaction||[]).flatMap(function(x){return x.manifestation||[];}).map(codeText).filter(Boolean).join(", ");return codeText(r.code)||"Allergen not recorded"+(reaction?" · "+reaction:"");}
-function showSummary(d){document.getElementById("signed-out").hidden=true;document.getElementById("record").hidden=false;text("name",formatName(d.patient));text("dob",d.patient.birthDate||"Not recorded");text("gender",d.patient.gender||"Not recorded");var activeCoverage=d.coverage.filter(function(c){return c.status==="active";});text("insurance",statusByType.Coverage==="unavailable"?"Data unavailable":activeCoverage.length?activeCoverage.map(function(c){return (c.payor||[]).map(function(p){return p.display||p.reference||"";}).filter(Boolean).join(", ")||codeText(c.type)||"Coverage recorded (provider not listed)";}).join("; "):"Not available in record");
+function showSummary(d){document.getElementById("signed-out").hidden=true;document.getElementById("record").hidden=false;text("name",formatName(d.patient));text("dob",formatBirthDate(d.patient.birthDate));text("gender",d.patient.gender||"Not recorded");var activeCoverage=d.coverage.filter(function(c){return c.status==="active";});text("insurance",statusByType.Coverage==="unavailable"?"Data unavailable":activeCoverage.length?activeCoverage.map(function(c){return (c.payor||[]).map(function(p){return p.display||p.reference||"";}).filter(Boolean).join(", ")||codeText(c.type)||"Coverage recorded (provider not listed)";}).join("; "):"Not available in record");
 var active=d.problems.filter(activeCondition);displayList("conditions",active,function(x){return codeText(x.code)||"Condition not named";},"Condition");
 var meds=d.medications.filter(currentMedication).map(function(x){return {label:medicationName(x)+" · "+dosage(x)+" (prescribed)"};});var statements=d.statements.filter(function(x){return x.status==="active";}).map(function(x){return {label:medicationName(x)+" · "+dosage(x)+" (reported)"};});displayList("medications",meds.concat(statements),function(x){return x.label;},statusByType.MedicationRequest==="unavailable"&&statusByType.MedicationStatement==="unavailable"?"MedicationRequest":"MedicationStatement");
 displayList("allergies",d.allergies.filter(function(x){return x.clinicalStatus?clinicalCode(x).indexOf("inactive")<0:true;}),function(x){var reactions=(x.reaction||[]).flatMap(function(r){return r.manifestation||[];}).map(codeText).filter(Boolean).join(", ");return (codeText(x.code)||"Allergen not recorded")+(reactions?" · "+reactions:" · Reaction not recorded");},"AllergyIntolerance");
@@ -89,7 +97,7 @@ plottedDates.forEach(function(day){
  if(isNaN(dt.getTime()))return;
  var label=day.slice(8,10)+"-"+dt.toLocaleString("en-US",{month:"short",timeZone:"UTC"})+"-"+day.slice(0,4);
  var x=xx({date:day+"T12:00:00Z"});
- ctx.save();ctx.translate(x,h-bottom+9);ctx.rotate(Math.PI/2);
+ ctx.save();ctx.translate(x,h-9);ctx.rotate(-Math.PI/2);
  ctx.textAlign="left";ctx.fillStyle="#526479";ctx.fillText(label,0,0);ctx.restore();
 });
 series.forEach(function(s,j){ctx.strokeStyle=s.color;ctx.fillStyle=s.color;ctx.lineWidth=2.5;ctx.beginPath();s.points.forEach(function(p,i){var x=xx(p),y=yy(p.value);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();s.points.forEach(function(p){ctx.beginPath();ctx.arc(xx(p),yy(p.value),4,0,Math.PI*2);ctx.fill();});if(series.length>1){ctx.fillText(s.name,left+j*110,13);}});}

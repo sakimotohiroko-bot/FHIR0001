@@ -7,6 +7,10 @@
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <style>
 :root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#142b49;background:#edf3f9;font-size:15px}*{box-sizing:border-box}body{margin:0}header{background:#194875;color:white;padding:14px max(20px,3vw);display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}header h1{font-size:1.7rem;margin:0}header span{font-size:.9rem}main{max-width:1450px;margin:auto;padding:18px 22px}.card{background:white;border:1px solid #d5e0ec;border-radius:14px;box-shadow:0 2px 8px #203b5d0d;padding:18px;margin-bottom:16px}h2{font-size:1.35rem;color:#173e6b;margin:0 0 14px}h3{font-size:1rem;color:#173e6b;margin:0 0 8px}.profile{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.field{border-right:1px solid #d7e0ea;padding-right:10px;overflow-wrap:anywhere}.field:last-child{border:0}.label,.muted{color:#526479;font-size:.88rem}.value{font-size:1.05rem;font-weight:650;margin-top:4px}.columns{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:16px}.columns>.card{min-width:0}.mini{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.tile{background:#f2f6fa;border-radius:10px;padding:12px;min-width:0}.tile ul{padding-left:17px;margin:0;max-height:155px;overflow:auto}.tile li{margin:6px 0;overflow-wrap:anywhere}.divider{border-top:1px solid #d8e2ec;margin:18px 0}button,select{font:inherit;border-radius:8px;padding:8px 12px}button{border:0;background:#1b507e;color:white;cursor:pointer}button:disabled{opacity:.6}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #ffba49;outline-offset:2px}select{border:1px solid #9cb1c6;background:white;color:#142b49}#chart{width:100%;height:325px;display:block}#trend-status{min-height:22px}.visit{border-bottom:1px solid #e2e8f0;padding:9px 0}.visit:last-child{border:0}.visit strong{display:block}.visit span{color:#526479}.error{color:#9d2525}.status{padding:10px;border-radius:8px;background:#eef3f8}.share{margin-top:14px}#share-link{width:100%;height:58px}#qr{display:none;margin-top:12px}a{color:#17548b}#record[hidden],#signed-out[hidden],#share-link[hidden],#error[hidden]{display:none}footer{margin:15px 0;font-size:.82rem;color:#526479}@media(max-width:850px){.columns{grid-template-columns:1fr}.mini{grid-template-columns:1fr 1fr}}@media(max-width:520px){main{padding:12px}.profile{grid-template-columns:1fr 1fr}.mini{grid-template-columns:1fr}.field:nth-child(2){border:0}#chart{height:290px}}
+.medication-table-wrap { overflow-x: auto; }
+.medication-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.medication-table th, .medication-table td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #dce5ee; vertical-align: top; }
+.medication-table th { color: #244765; }
 </style>
 </head>
 <body>
@@ -15,7 +19,7 @@
 <section id="signed-out" class="card"><h2>Welcome</h2><p>View your synthetic sandbox health record after SMART patient sign-in.</p><p><a href="./launch.html">Sign in with SMART sandbox</a></p><p class="muted">Demo only. Not for real patient records or clinical decisions.</p></section>
 <div id="record" hidden>
 <section class="card"><h2>A. My Profile</h2><div class="profile"><div class="field"><div class="label">Name</div><div class="value" id="name"></div></div><div class="field"><div class="label">Date of Birth</div><div class="value" id="dob"></div></div><div class="field"><div class="label">Gender (recorded)</div><div class="value" id="gender"></div></div><div class="field"><div class="label">Insurance</div><div class="value" id="insurance"></div></div></div></section>
-<div class="columns"><section class="card"><h2>B. My Health Summary</h2><div class="mini"><div class="tile"><h3>Active Conditions</h3><ul id="conditions"></ul></div><div class="tile"><h3>Current Medications</h3><ul id="medications"></ul></div><div class="tile"><h3>Allergies</h3><ul id="allergies"></ul></div></div><div class="divider"></div><h3>Health Trends</h3><label for="trend">Show:</label> <select id="trend"><option value="weight">Body Weight (kg)</option><option value="bmi">BMI (kg/m²)</option><option value="bp">Blood Pressure (mmHg)</option></select><p class="muted" id="trend-status" aria-live="polite"></p><canvas id="chart" role="img" aria-label="Trend chart based on recorded observations"></canvas><p class="muted">At most 10 plotted points (most recent measurements). Each dot is a recorded value; gaps do not imply normal results.</p></section>
+<div class="columns"><section class="card"><h2>B. My Health Summary</h2><div class="mini"><div class="tile"><h3>Active Conditions</h3><ul id="conditions"></ul></div><div class="tile"><h3>Current Medications</h3><div id="medications" class="medication-table-wrap" aria-live="polite"></div></div><div class="tile"><h3>Allergies</h3><ul id="allergies"></ul></div></div><div class="divider"></div><h3>Health Trends</h3><label for="trend">Show:</label> <select id="trend"><option value="weight">Body Weight (kg)</option><option value="bmi">BMI (kg/m²)</option><option value="bp">Blood Pressure (mmHg)</option></select><p class="muted" id="trend-status" aria-live="polite"></p><canvas id="chart" role="img" aria-label="Trend chart based on recorded observations"></canvas><p class="muted">At most 10 plotted points (most recent measurements). Each dot is a recorded value; gaps do not imply normal results.</p></section>
 <section class="card"><h2>C. My Visits</h2><h3>Visit History</h3><div id="visits"></div><div class="divider"></div><h3>Upcoming Appointments</h3><div id="appointments"></div></section></div>
 <section class="card share"><h2>Share My Health Summary <span class="muted">(optional demo)</span></h2><p class="muted">Creates an encrypted SMART Health Link using synthetic data and uploads the encrypted payload to a third-party public demo service. Do not use with real patient data. Anyone with the link may be able to view its contents.</p><button type="button" id="share">Create health link and QR code</button><p id="share-status" class="muted" aria-live="polite"></p><textarea id="share-link" hidden readonly aria-label="Shareable viewer link"></textarea><div id="qr" aria-label="QR code for the SMART Health Link"></div></section>
 <p><a href="./" id="sign-out">Sign out</a></p>
@@ -214,7 +218,95 @@
   }
 
   function currentMedication(r) {
-    return ["active", "on-hold", "intended"].includes(r.status);
+    return r.status === "active";
+  }
+
+  // Match only when coded medication identity and complete dosage details agree.
+  // Missing or ambiguous details are not evidence of a match.
+  function medicationIdentity(r) {
+    var concept = r.medicationCodeableConcept;
+    var codes = concept && concept.coding || [];
+    var coded = codes.find(function(c) { return c.system && c.code; });
+    if (coded) return coded.system + "|" + coded.code;
+    var ref = r.medicationReference && r.medicationReference.reference;
+    return ref || null;
+  }
+
+  function medicationDoseKey(r) {
+    var instructions = r.dosageInstruction || r.dosage || [];
+    if (!Array.isArray(instructions)) instructions = [instructions];
+    if (!instructions.length) return null;
+    var keys = instructions.map(function(d) {
+      var q = d.doseAndRate && d.doseAndRate[0] && d.doseAndRate[0].doseQuantity;
+      var route = d.route && d.route.coding && d.route.coding[0];
+      var repeat = d.timing && d.timing.repeat;
+      // Require explicit strength/dose, route, and timing before auto-merging.
+      if (!q || q.value == null || !(q.code || q.unit) || !route || !route.code ||
+          !repeat || repeat.frequency == null || repeat.period == null || !repeat.periodUnit) return null;
+      return [q.value, q.system || "", q.code || q.unit, route.system || "", route.code,
+        repeat.frequency, repeat.period, repeat.periodUnit].join("|");
+    });
+    return keys.every(Boolean) ? keys.join(";") : null;
+  }
+
+  function medicationRows(d) {
+    var prescriptions = d.medications.filter(currentMedication);
+    var reports = d.statements.filter(currentMedication);
+    var used = new Set();
+    var rows = prescriptions.map(function(rx) {
+      var identity = medicationIdentity(rx);
+      var dose = medicationDoseKey(rx);
+      var matches = reports.map(function(report, i) { return { report: report, index: i }; })
+        .filter(function(item) {
+          return !used.has(item.index) && identity && dose &&
+            medicationIdentity(item.report) === identity && medicationDoseKey(item.report) === dose;
+        });
+      // Multiple possible matches are ambiguous: leave them separate.
+      var matched = matches.length === 1 ? matches[0] : null;
+      if (matched) used.add(matched.index);
+      return { name: medicationName(rx), dose: dosage(rx), prescribed: "Prescribed",
+        reported: matched ? "Patient reported" : "No matching report found" };
+    });
+    reports.forEach(function(report, i) {
+      if (!used.has(i)) rows.push({ name: medicationName(report), dose: dosage(report),
+        prescribed: "No matching prescription found", reported: "Patient reported" });
+    });
+    return rows;
+  }
+
+  function showMedications(d) {
+    var host = document.getElementById("medications");
+    host.replaceChildren();
+    var rows = medicationRows(d);
+    if (!rows.length) {
+      host.textContent = statusByType.MedicationRequest === "unavailable" ||
+        statusByType.MedicationStatement === "unavailable" ?
+        "Medication data unavailable or no active records returned" : "No active medication records available";
+      return;
+    }
+    var table = document.createElement("table");
+    table.className = "medication-table";
+    var head = document.createElement("thead");
+    var headerRow = document.createElement("tr");
+    ["Medication", "Dosage", "Prescribed", "Patient Reported"].forEach(function(label) {
+      var th = document.createElement("th");
+      th.textContent = label;
+      headerRow.appendChild(th);
+    });
+    head.appendChild(headerRow);
+    table.appendChild(head);
+    var body = document.createElement("tbody");
+    rows.forEach(function(row) {
+      var tr = document.createElement("tr");
+      [row.name, row.dose, row.prescribed, row.reported].forEach(function(value) {
+        var td = document.createElement("td");
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    host.appendChild(table);
   }
 
   function allergyLine(r) {
@@ -242,21 +334,7 @@
     displayList("conditions", active, function(x) {
       return codeText(x.code) || "Condition not named";
     }, "Condition");
-    var meds = d.medications.filter(currentMedication).map(function(x) {
-      return {
-        label: medicationName(x) + " · " + dosage(x) + " (prescribed)"
-      };
-    });
-    var statements = d.statements.filter(function(x) {
-      return x.status === "active";
-    }).map(function(x) {
-      return {
-        label: medicationName(x) + " · " + dosage(x) + " (reported)"
-      };
-    });
-    displayList("medications", meds.concat(statements), function(x) {
-      return x.label;
-    }, statusByType.MedicationRequest === "unavailable" && statusByType.MedicationStatement === "unavailable" ? "MedicationRequest" : "MedicationStatement");
+    showMedications(d);
     displayList("allergies", d.allergies.filter(function(x) {
       return x.clinicalStatus ? clinicalCode(x).indexOf("inactive") < 0 : true;
     }), function(x) {

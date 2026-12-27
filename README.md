@@ -37,7 +37,7 @@
 
 The app is a prototype using a **synthetic US-hosted SMART sandbox**, not a connection to Ontario Health or OHIP systems. Its intended future users are patients, but it is not currently authorized for use with Ontario patient records.
 
-Compared with the starter summary view, VisitReady adds a compact dashboard layout, insurance display when available, active-condition filtering, medication details, allergy reactions, selectable trend charts, past visit history, upcoming-appointment filtering, and patient-friendly visit/facility labels. It retains an optional SMART Health Link/QR sharing workflow.
+Compared with the starter summary view, VisitReady adds a compact dashboard layout, insurance display when available, active-condition filtering, active medication record comparison, allergy reactions, selectable trend charts, past visit history, upcoming-appointment filtering, and patient-friendly visit/facility labels. It retains an optional SMART Health Link/QR sharing workflow.
 
 ## Requirement 2: FHIR data retrieval and use
 
@@ -91,15 +91,20 @@ Data shown depend on the selected synthetic patient and what the sandbox actuall
 
 **Sequence:** Open app → standalone launch → authorization request → patient selection/consent → redirect with authorization code → SDK exchanges code for access token → patient-context FHIR requests → dashboard.
 
+After the patient authorizes VisitReady, the authorization server redirects the browser to `index.html` with an authorization code and state parameter. The SMART Client Library (`fhirclient.js`) handles the authorization response through `FHIR.oauth2.ready()`, including state validation and exchanging the authorization code for an access token. The library also manages PKCE (Proof Key for Code Exchange) to protect this exchange. The `openid` and `fhirUser` scopes support OpenID Connect (OIDC) authentication and user identification. Once authorization is complete, the app uses the authorized FHIR client to retrieve patient-specific resources without manually managing the access token.
+
 ## Requirement 4: Accurate and understandable information
 
 - The UI distinguishes **missing/unavailable data** from a confirmed negative finding. For example, no returned AllergyIntolerance records does **not** mean “no known allergies.”
-- Prescribed medications and reported medication use are labeled separately. A prescription does not prove the patient is taking the medicine.
+- **Current Medications** includes only `active` MedicationRequest and `active` MedicationStatement records. The table shows Medication, Dosage, Prescribed, and Patient Reported. Prescribed-only records show **No matching report found**; reported-only records show **No matching prescription found**. A matching pair shows **Prescribed** and **Patient reported** in one row. These messages indicate missing matches in retrieved data, not proof that a prescription or medication use does not exist.
+- Conservative comparison uses coded medication identity, dose, route and timing when all are available. Missing or ambiguous details are kept as separate rows rather than merged. This is record comparison, **not clinically verified medication reconciliation**. A prescription does not prove the patient is taking the medicine.
 - Insurance is displayed only if a `Coverage` record is available; OHIP is never inferred.
 - Active conditions are selected using `Condition.clinicalStatus`; resolved conditions are not presented as active.
 - The trend chart uses recorded Observation values and dates, with a maximum of ten plotted values. The displayed count is stated, and no extra data points are invented. Only supported units/structures can be plotted.
 - Visit types are translated into simpler labels where there is a clear mapping. Organization references are resolved to a name when possible; technical IDs are not shown as facility names.
 - Past Encounters and future Appointments are separate. Past/cancelled appointments are not included in Upcoming Appointments.
+
+FHIR data may be incomplete or outdated. For example, an active `MedicationRequest` indicates an active prescription but does not confirm that the patient is actually taking the medication. To address this limitation, VisitReady compares active `MedicationRequest` and `MedicationStatement` records using available medication codes, dosage, route, and timing information. Records are combined only when a reliable match can be established. Otherwise, they remain separate, with labels such as "No matching report found" or "No matching prescription found." These labels indicate that no matching record was found in the retrieved data, not that the medication was never prescribed or taken. VisitReady preserves the original FHIR data and does not independently verify current medication use or perform clinically validated medication reconciliation.
 
 ## Requirement 5: Responsible development
 
@@ -113,14 +118,14 @@ Data shown depend on the selected synthetic patient and what the sandbox actuall
 
 | Diagram | Action | VisitReady implementation |
 |---|---|---|
-| ① | Patient opens the app / initiates sharing | Sign in and later Create health link button (two separate moments) |
-| ②–③ | FHIR requests and responses | `loadSummary()` and `query()` |
-| ④ | Assemble IPS-style document Bundle | `ipsBundle()` |
-| ⑤–⑥ | Encrypt FHIR JSON into JWE | `createHealthLink()` uses `jose` in the browser and a generated key |
-| ⑦–⑧ | Create SHL record and receive management credentials | HTTPS request to `api.vaxx.link` |
-| ⑨–⑩ | Upload encrypted JWE and receive success response | SHL demo service |
-| ⑪ | Build SHL payload | URL, key and label |
-| ⑫ | Generate QR code | `drawQr()` and QRCode.js |
+| 1 | Patient opens the app / initiates sharing | Sign in and later Create health link button (two separate moments) |
+| 2-3 | FHIR requests and responses | `loadSummary()` and `query()` |
+| 4 | Assemble IPS-style document Bundle | `ipsBundle()` |
+| 5-6 | Encrypt FHIR JSON into JWE | `createHealthLink()` uses `jose` in the browser and a generated key |
+| 7-8 | Create SHL record and receive management credentials | HTTPS request to `api.vaxx.link` |
+| 9-10 | Upload encrypted JWE and receive success response | SHL demo service |
+| 11 | Build SHL payload | URL, key and label |
+| 12 | Generate QR code | `drawQr()` and QRCode.js |
 
 
 
@@ -169,17 +174,3 @@ sequenceDiagram
 - [FHIR R4](https://hl7.org/fhir/R4/)
 - [International Patient Summary](https://hl7.org/fhir/uv/ips/)
 - [SMART Health Links](https://hl7.org/fhir/uv/smart-health-cards-and-links/links-specification.html)
-
-## Submission checklist
-
-- [ ] App HTTPS URL opens and the full SMART authorization flow works
-- [ ] GitHub repository contains the exact `index.html` and `launch.html` shown in the recording
-- [ ] Reviewer launch instructions above have been tested from a fresh browser session
-- [ ] README covers Requirements 1–6
-- [ ] OBS recording shows app, actual code, and clear narration (target 6–8 minutes; absolute maximum 10:00)
-- [ ] Recording explicitly explains all seven SMART settings/workflow rows in Requirement 3
-- [ ] Optional QR/link recipient viewing is demonstrated if claimed
-- [ ] YouTube video is accessible to reviewers without permission requests
-- [ ] No real patient information, passwords, access tokens, or secrets are disclosed
-
-**Credential submission deadline:** December 27, 2026, 11:59 PM EST.

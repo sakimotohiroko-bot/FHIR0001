@@ -22,197 +22,642 @@
 </div><p id="error" class="error" hidden></p><footer>Synthetic SMART Health IT sandbox data. Missing records are not evidence of absence. This app is not medical advice.</footer>
 </main>
 <script>
-"use strict";
-var params=new URLSearchParams(location.search);
-var cameBackFromAuth=params.has("code")||params.has("error")||params.has("state");
-var summary=null;
-var statusByType={};
-var organizationNames={};
-FHIR.oauth2.ready().then(loadSummary).then(showSummary).catch(function(err){if(cameBackFromAuth)showError(err);});
-document.getElementById("trend").addEventListener("change",function(){if(summary)drawTrend(summary.results,this.value);});
-document.getElementById("sign-out").addEventListener("click",function(e){e.preventDefault();sessionStorage.clear();location.href="./";});
-document.getElementById("share").addEventListener("click",function(){if(!summary)return;var btn=this;btn.disabled=true;createHealthLink(summary).catch(function(e){document.getElementById("share-status").textContent=e.message||String(e);}).finally(function(){btn.disabled=false;});});
-function query(client,type,id){return client.request(type+"?patient="+encodeURIComponent(id)+"&_count=100",{flat:true,pageLimit:5}).then(function(response){var items=Array.isArray(response)?response:((response&&response.entry)||[]).map(function(x){return x.resource;});statusByType[type]="ok";return items.filter(Boolean);}).catch(function(err){console.warn(type+" unavailable",err);statusByType[type]="unavailable";return [];});}
-function loadSummary(client){var id=client.patient.id;return Promise.all([client.patient.read(),query(client,"Condition",id),query(client,"AllergyIntolerance",id),query(client,"MedicationRequest",id),query(client,"MedicationStatement",id),query(client,"Immunization",id),query(client,"Observation",id),query(client,"Coverage",id),query(client,"Encounter",id),query(client,"Appointment",id)]).then(function(r){summary={patient:r[0],problems:r[1],allergies:r[2],medications:r[3],statements:r[4],immunizations:r[5],results:r[6],coverage:r[7],encounters:r[8],appointments:r[9]};return resolveOrganizations(client,summary).then(function(){return summary;});});}
-// Resolve only Organization references found in the patient's encounters.
-// If the sandbox denies access, do not display a technical resource ID.
-function resolveOrganizations(client,data){
- var refs=[...new Set(data.encounters.map(function(e){return e.serviceProvider&&e.serviceProvider.reference;}).filter(function(ref){return /^Organization\/[A-Za-z0-9.\-]+$/.test(ref||"");}))];
- return Promise.all(refs.map(function(ref){return client.request(ref).then(function(org){if(org&&org.resourceType==="Organization"&&org.name)organizationNames[ref]=org.name;}).catch(function(){organizationNames[ref]=null;});}));
-}
-function visitType(e){
- var raw=codeText(e.type&&e.type[0])||codeText(e.class)||"Visit type not recorded";
- if(/^Encounter for ['’]?check[ -]?up['’]?( \(procedure\))?$/i.test(raw))return "Routine Check-up";
- if(/^Encounter for symptom$/i.test(raw))return "Symptom-related Visit";
- return raw;
-}
-function facilityName(e){var ref=e.serviceProvider||{};return ref.display||organizationNames[ref.reference]||"Healthcare facility not available";}
-function text(id,value){document.getElementById(id).textContent=value;}
-function codeText(c){if(!c)return "";if(c.text)return c.text;var coding=(c.coding||[])[0];return coding&&(coding.display||coding.code)||"";}
-function dateOf(o){return o.effectiveDateTime||o.effectiveInstant||(o.effectivePeriod&&o.effectivePeriod.start)||o.issued||"";}
-function formatBirthDate(s){
- if(!s)return "Not recorded";
- var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
- if(!m)return s;
- var dt=new Date(Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3])));
- if(dt.getUTCFullYear()!==Number(m[1])||dt.getUTCMonth()!==Number(m[2])-1||dt.getUTCDate()!==Number(m[3]))return s;
- return m[3]+"-"+dt.toLocaleString("en-US",{month:"short",timeZone:"UTC"})+"-"+m[1];
-}
-function formatDate(s){if(!s)return "Date not recorded";var d=new Date(s);return isNaN(d.getTime())?s:d.toLocaleDateString("en-CA",{year:"numeric",month:"short",day:"numeric"});}
-function displayList(id,items,fn,source){var ul=document.getElementById(id);ul.replaceChildren();if(!items.length){var li=document.createElement("li");li.textContent=statusByType[source]==="unavailable"?"Data unavailable":"No records available";ul.appendChild(li);return;}items.forEach(function(x){var li=document.createElement("li");li.textContent=fn(x);ul.appendChild(li);});}
-function formatName(p){var n=(p.name||[]).find(function(x){return x.use==="official";})||(p.name||[])[0];return n?(n.text||((n.given||[]).join(" ")+" "+(n.family||"")).trim()):"Not recorded";}
-function medicationName(r){return codeText(r.medicationCodeableConcept)||(r.medicationReference&&r.medicationReference.display)||"Medication name unavailable";}
-function dosage(r){var arr=r.dosageInstruction||r.dosage||[];if(!Array.isArray(arr))arr=[arr];return arr.map(function(x){var dose=x.doseAndRate&&x.doseAndRate[0]&&x.doseAndRate[0].doseQuantity;var timing=x.timing&&x.timing.repeat;return x.text||[dose&&[dose.value,dose.unit].filter(Boolean).join(" "),timing&&timing.frequency&&timing.period?timing.frequency+" per "+timing.period+" "+(timing.periodUnit||"period"):""].filter(Boolean).join(" · ");}).filter(Boolean).join("; ")||"Dose/frequency not recorded";}
-function clinicalCode(r){return ((r.clinicalStatus||{}).coding||[]).map(function(c){return c.code;});}
-function activeCondition(r){var c=clinicalCode(r);return c.some(function(x){return ["active","recurrence","relapse"].includes(x);});}
-function currentMedication(r){return ["active","on-hold","intended"].includes(r.status);}
-function allergyLine(r){var reaction=(r.reaction||[]).flatMap(function(x){return x.manifestation||[];}).map(codeText).filter(Boolean).join(", ");return codeText(r.code)||"Allergen not recorded"+(reaction?" · "+reaction:"");}
-function showSummary(d){document.getElementById("signed-out").hidden=true;document.getElementById("record").hidden=false;text("name",formatName(d.patient));text("dob",formatBirthDate(d.patient.birthDate));text("gender",d.patient.gender||"Not recorded");var activeCoverage=d.coverage.filter(function(c){return c.status==="active";});text("insurance",statusByType.Coverage==="unavailable"?"Data unavailable":activeCoverage.length?activeCoverage.map(function(c){return (c.payor||[]).map(function(p){return p.display||p.reference||"";}).filter(Boolean).join(", ")||codeText(c.type)||"Coverage recorded (provider not listed)";}).join("; "):"Not available in record");
-var active=d.problems.filter(activeCondition);displayList("conditions",active,function(x){return codeText(x.code)||"Condition not named";},"Condition");
-var meds=d.medications.filter(currentMedication).map(function(x){return {label:medicationName(x)+" · "+dosage(x)+" (prescribed)"};});var statements=d.statements.filter(function(x){return x.status==="active";}).map(function(x){return {label:medicationName(x)+" · "+dosage(x)+" (reported)"};});displayList("medications",meds.concat(statements),function(x){return x.label;},statusByType.MedicationRequest==="unavailable"&&statusByType.MedicationStatement==="unavailable"?"MedicationRequest":"MedicationStatement");
-displayList("allergies",d.allergies.filter(function(x){return x.clinicalStatus?clinicalCode(x).indexOf("inactive")<0:true;}),function(x){var reactions=(x.reaction||[]).flatMap(function(r){return r.manifestation||[];}).map(codeText).filter(Boolean).join(", ");return (codeText(x.code)||"Allergen not recorded")+(reactions?" · "+reactions:" · Reaction not recorded");},"AllergyIntolerance");
-var now=Date.now();var past=d.encounters.filter(function(e){var t=e.period&&(e.period.end||e.period.start);return t&&new Date(t).getTime()<now&&e.status!=="in-progress";}).sort(function(a,b){return new Date(b.period.end||b.period.start)-new Date(a.period.end||a.period.start);});renderVisits("visits",past,function(e){return {when:e.period.end||e.period.start,detail:[visitType(e),facilityName(e)].join(" · ")};},"Encounter");
-var future=d.appointments.filter(function(a){return ["booked","pending","proposed","arrived","checked-in"].includes(a.status)&&a.start&&new Date(a.start).getTime()>=now;}).sort(function(a,b){return new Date(a.start)-new Date(b.start);});renderVisits("appointments",future,function(a){return {when:a.start,detail:[codeText(a.appointmentType)||codeText(a.serviceType&&a.serviceType[0])||"Appointment",(a.participant||[]).map(function(p){return p.actor&&(p.actor.display||p.actor.reference);}).filter(Boolean).join(", ")].filter(Boolean).join(" · ")};},"Appointment");drawTrend(d.results,document.getElementById("trend").value);}
-function renderVisits(id,items,fn,type){var node=document.getElementById(id);node.replaceChildren();if(!items.length){var p=document.createElement("p");p.className="muted";p.textContent=statusByType[type]==="unavailable"?"Data unavailable":"No records available";node.appendChild(p);return;}items.slice(0,6).forEach(function(x){var row=fn(x),div=document.createElement("div"),strong=document.createElement("strong"),small=document.createElement("span");div.className="visit";strong.textContent=formatDate(row.when)+(row.when&&row.when.includes("T")?" · "+new Date(row.when).toLocaleTimeString("en-CA",{hour:"numeric",minute:"2-digit"}):"");small.textContent=row.detail;div.append(strong,small);node.appendChild(div);});}
-function observationPoints(rows,code){return rows.filter(function(r){return (r.code&&r.code.coding||[]).some(function(c){return c.system==="http://loinc.org"&&c.code===code;});}).map(function(r){var q=r.valueQuantity;return {date:dateOf(r),value:q&&q.value!=null?Number(q.value):NaN,unit:q&&(q.code||q.unit)};}).filter(function(x){return x.date&&Number.isFinite(x.value);}).sort(function(a,b){return new Date(a.date)-new Date(b.date);});}
-function drawTrend(rows,type){var series=[];if(type==="weight")series=[{name:"Body Weight",color:"#205480",points:observationPoints(rows,"29463-7").filter(function(x){return !x.unit||/kg/i.test(x.unit);})}];else if(type==="bmi")series=[{name:"BMI",color:"#205480",points:observationPoints(rows,"39156-5")}];else{var bp=rows.filter(function(r){return (r.code&&r.code.coding||[]).some(function(c){return c.code==="85354-9";});});[ ["Systolic","8480-6","#205480"],["Diastolic","8462-4","#d57b32"] ].forEach(function(item){series.push({name:item[0],color:item[2],points:bp.map(function(r){var comp=(r.component||[]).find(function(c){return (c.code&&c.code.coding||[]).some(function(k){return k.code===item[1];});});return {date:dateOf(r),value:comp&&comp.valueQuantity&&comp.valueQuantity.value!=null?Number(comp.valueQuantity.value):NaN};}).filter(function(p){return p.date&&Number.isFinite(p.value);}).sort(function(a,b){return new Date(a.date)-new Date(b.date);})});});}
-// Plot every valid FHIR measurement; no sampling or artificial data points.
-// Limit the visual to at most ten plotted dots, keeping the most recent measurements.
-// Blood pressure keeps systolic and diastolic paired by measurement date.
-var availablePoints=series.flatMap(function(s){return s.points;});
-if(type==="bp"){
- var dates=[...new Set(availablePoints.map(function(p){return p.date;}))].sort().slice(-5);
- series.forEach(function(s){s.points=s.points.filter(function(p){return dates.includes(p.date);});});
-}else{
- series.forEach(function(s){s.points=s.points.slice(-10);});
-}
-var all=series.flatMap(function(s){return s.points;});
-var resultCount=type==="bp"?new Set(all.map(function(p){return p.date;})).size:all.length;
-var status=document.getElementById("trend-status");
-status.textContent=all.length?resultCount+" recorded measurement"+(resultCount===1?"":"s")+" displayed"+(type==="bp"?" ("+all.length+" systolic/diastolic values)":"")+" · "+availablePoints.length+" values available in total · Synthetic data":statusByType.Observation==="unavailable"?"Observation data unavailable":"No dated measurements available for this selection";
-var canvas=document.getElementById("chart"),rect=canvas.getBoundingClientRect(),w=Math.max(260,rect.width),h=Math.max(200,rect.height),scale=window.devicePixelRatio||1;canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);var ctx=canvas.getContext("2d");ctx.scale(scale,scale);ctx.clearRect(0,0,w,h);if(!all.length)return;var left=55,right=15,top=24,bottom=105;var min=Math.min.apply(null,all.map(function(p){return p.value;})),max=Math.max.apply(null,all.map(function(p){return p.value;}));var pad=Math.max((max-min)*.15,1);min-=pad;max+=pad;var dates=all.map(function(p){return new Date(p.date).getTime();}),dmin=Math.min.apply(null,dates),dmax=Math.max.apply(null,dates);function xx(p){return left+(dmax===dmin?.5:(new Date(p.date).getTime()-dmin)/(dmax-dmin))*(w-left-right);}function yy(v){return top+(max-v)/(max-min)*(h-top-bottom);}ctx.font="12px system-ui";ctx.strokeStyle="#dbe3ed";ctx.fillStyle="#526479";for(var i=0;i<=4;i++){var v=min+(max-min)*i/4,y=yy(v);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillText(v.toFixed(1),5,y+4);}// One vertically rotated DD-MMM-YYYY label for each distinct plotted date.
-var plottedDates=[...new Set(all.map(function(p){return p.date.slice(0,10);}))].sort();
-plottedDates.forEach(function(day){
- var dt=new Date(day+"T12:00:00Z");
- if(isNaN(dt.getTime()))return;
- var label=day.slice(8,10)+"-"+dt.toLocaleString("en-US",{month:"short",timeZone:"UTC"})+"-"+day.slice(0,4);
- var x=xx({date:day+"T12:00:00Z"});
- ctx.save();ctx.translate(x,h-9);ctx.rotate(-Math.PI/2);
- ctx.textAlign="left";ctx.fillStyle="#526479";ctx.fillText(label,0,0);ctx.restore();
-});
-series.forEach(function(s,j){ctx.strokeStyle=s.color;ctx.fillStyle=s.color;ctx.lineWidth=2.5;ctx.beginPath();s.points.forEach(function(p,i){var x=xx(p),y=yy(p.value);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();s.points.forEach(function(p){ctx.beginPath();ctx.arc(xx(p),yy(p.value),4,0,Math.PI*2);ctx.fill();});if(series.length>1){ctx.fillText(s.name,left+j*110,13);}});}
-window.addEventListener("resize",function(){if(summary)drawTrend(summary.results,document.getElementById("trend").value);});
-async function createHealthLink(data) {
-      var status = document.getElementById("share-status");
-      status.textContent = "Encrypting the summary…";
-      var jose = await import("https://cdn.jsdelivr.net/npm/jose@4.15.5/+esm");
-      var bundle = ipsBundle(data);
-      var keyBytes = crypto.getRandomValues(new Uint8Array(32));
-      var key = base64url(keyBytes);
-      var token = await new jose.CompactEncrypt(new TextEncoder().encode(JSON.stringify(bundle)))
-        .setProtectedHeader({ alg: "dir", enc: "A256GCM", cty: "application/fhir+json" })
-        .encrypt(keyBytes);
+  "use strict";
+  var params = new URLSearchParams(location.search);
+  var cameBackFromAuth = params.has("code") || params.has("error") || params.has("state");
+  var summary = null;
+  var statusByType = {};
+  var organizationNames = {};
+  FHIR.oauth2.ready().then(loadSummary).then(showSummary).catch(function(err) {
+    if (cameBackFromAuth) showError(err);
+  });
+  document.getElementById("trend").addEventListener("change", function() {
+    if (summary) drawTrend(summary.results, this.value);
+  });
+  document.getElementById("sign-out").addEventListener("click", function(e) {
+    e.preventDefault();
+    sessionStorage.clear();
+    location.href = "./";
+  });
+  document.getElementById("share").addEventListener("click", function() {
+    if (!summary) return;
+    var btn = this;
+    btn.disabled = true;
+    createHealthLink(summary).catch(function(e) {
+      document.getElementById("share-status").textContent = e.message || String(e);
+    }).finally(function() {
+      btn.disabled = false;
+    });
+  });
 
-      status.textContent = "Hosting the encrypted file…";
-      var created = await fetch("https://api.vaxx.link/api/shl", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}"
+  function query(client, type, id) {
+    return client.request(type + "?patient=" + encodeURIComponent(id) + "&_count=100", {
+      flat: true,
+      pageLimit: 5
+    }).then(function(response) {
+      var items = Array.isArray(response) ? response : ((response && response.entry) || []).map(function(x) {
+        return x.resource;
       });
-      if (!created.ok) throw new Error("Could not create a health link (" + created.status + ").");
-      var shl = await created.json();
-      var uploaded = await fetch("https://api.vaxx.link/api/shl/" + encodeURIComponent(shl.id) + "/file", {
-        method: "POST",
-        headers: {
-          "content-type": "application/fhir+json",
-          authorization: "Bearer " + shl.managementToken
-        },
-        body: token
-      });
-      if (!uploaded.ok) throw new Error("Could not host the encrypted summary (" + uploaded.status + ").");
+      statusByType[type] = "ok";
+      return items.filter(Boolean);
+    }).catch(function(err) {
+      console.warn(type + " unavailable", err);
+      statusByType[type] = "unavailable";
+      return [];
+    });
+  }
 
-      var payload = {
-        url: "https://api.vaxx.link/api/shl/" + shl.id,
-        key: key,
-        label: "International Patient Summary"
+  function loadSummary(client) {
+    var id = client.patient.id;
+    return Promise.all([client.patient.read(), query(client, "Condition", id), query(client, "AllergyIntolerance", id), query(client, "MedicationRequest", id), query(client, "MedicationStatement", id), query(client, "Immunization", id), query(client, "Observation", id), query(client, "Coverage", id), query(client, "Encounter", id), query(client, "Appointment", id)]).then(function(r) {
+      summary = {
+        patient: r[0],
+        problems: r[1],
+        allergies: r[2],
+        medications: r[3],
+        statements: r[4],
+        immunizations: r[5],
+        results: r[6],
+        coverage: r[7],
+        encounters: r[8],
+        appointments: r[9]
       };
-      var shlink = "shlink:/" + base64url(JSON.stringify(payload));
-      var viewer = "https://viewer.tcpdev.org/shlink.html#" + shlink;
-
-      var box = document.getElementById("share-link");
-      box.hidden = false;
-      box.value = viewer;
-      await drawQr(viewer);
-      status.textContent = "Scan this code, or copy the link.";
-    }
-
-    function drawQr(text) {
-      var holder = document.getElementById("qr");
-      holder.style.display = "block";
-      holder.textContent = "";
-      new QRCode(holder, {
-        text: text,
-        width: 240,
-        height: 240,
-        correctLevel: QRCode.CorrectLevel.L
+      return resolveOrganizations(client, summary).then(function() {
+        return summary;
       });
+    });
+  }
+  // Resolve only Organization references found in the patient's encounters.
+  // If the sandbox denies access, do not display a technical resource ID.
+  function resolveOrganizations(client, data) {
+    var refs = [...new Set(data.encounters.map(function(e) {
+      return e.serviceProvider && e.serviceProvider.reference;
+    }).filter(function(ref) {
+      return /^Organization\/[A-Za-z0-9.\-]+$/.test(ref || "");
+    }))];
+    return Promise.all(refs.map(function(ref) {
+      return client.request(ref).then(function(org) {
+        if (org && org.resourceType === "Organization" && org.name) organizationNames[ref] = org.name;
+      }).catch(function() {
+        organizationNames[ref] = null;
+      });
+    }));
+  }
+
+  function visitType(e) {
+    var raw = codeText(e.type && e.type[0]) || codeText(e.class) || "Visit type not recorded";
+    if (/^Encounter for ['’]?check[ -]?up['’]?( \(procedure\))?$/i.test(raw)) return "Routine Check-up";
+    if (/^Encounter for symptom$/i.test(raw)) return "Symptom-related Visit";
+    return raw;
+  }
+
+  function facilityName(e) {
+    var ref = e.serviceProvider || {};
+    var name = ref.display || organizationNames[ref.reference] || "";
+    return name || "Healthcare facility not available";
+  }
+
+  function visitReason(e) {
+    var codes = (e.reasonCode || []).map(codeText).filter(Boolean);
+    if (codes.length) return codes.join(", ");
+    var displays = (e.reasonReference || []).map(function(r) {
+      return r.display || "";
+    }).filter(Boolean);
+    return displays.length ? displays.join(", ") : "Reason not recorded";
+  }
+
+  function text(id, value) {
+    document.getElementById(id).textContent = value;
+  }
+
+  function codeText(c) {
+    if (!c) return "";
+    if (c.text) return c.text;
+    var coding = (c.coding || [])[0];
+    return coding && (coding.display || coding.code) || "";
+  }
+
+  function dateOf(o) {
+    return o.effectiveDateTime || o.effectiveInstant || (o.effectivePeriod && o.effectivePeriod.start) || o.issued || "";
+  }
+
+  function formatBirthDate(s) {
+    if (!s) return "Not recorded";
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return s;
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (dt.getUTCFullYear() !== Number(m[1]) || dt.getUTCMonth() !== Number(m[2]) - 1 || dt.getUTCDate() !== Number(m[3])) return s;
+    return m[3] + "-" + dt.toLocaleString("en-US", {
+      month: "short",
+      timeZone: "UTC"
+    }) + "-" + m[1];
+  }
+
+  function formatDate(s) {
+    if (!s) return "Date not recorded";
+    var d = new Date(s);
+    return isNaN(d.getTime()) ? s : d.toLocaleDateString("en-CA", {
+      year: "numeric",
+      month: "short",
+      day: "numeric"
+    });
+  }
+
+  function displayList(id, items, fn, source) {
+    var ul = document.getElementById(id);
+    ul.replaceChildren();
+    if (!items.length) {
+      var li = document.createElement("li");
+      li.textContent = statusByType[source] === "unavailable" ? "Data unavailable" : "No records available";
+      ul.appendChild(li);
+      return;
     }
+    items.forEach(function(x) {
+      var li = document.createElement("li");
+      li.textContent = fn(x);
+      ul.appendChild(li);
+    });
+  }
 
-    function ipsBundle(data) {
-      var patient = data.patient;
-      var entries = [entry(patient)];
-      var problems = data.problems.map(entry);
-      var allergies = data.allergies.map(entry);
-      var medications = data.medications.map(entry);
-      var immunizations = data.immunizations.map(entry);
-      var results = data.results.map(entry);
-      entries = entries.concat(problems, allergies, medications, immunizations, results);
+  function formatName(p) {
+    var n = (p.name || []).find(function(x) {
+      return x.use === "official";
+    }) || (p.name || [])[0];
+    return n ? (n.text || ((n.given || []).join(" ") + " " + (n.family || "")).trim()) : "Not recorded";
+  }
 
-      var composition = {
-        resourceType: "Composition",
-        status: "final",
-        type: loinc("60591-5", "Patient summary Document"),
-        subject: { reference: "urn:uuid:" + patient.id },
-        date: new Date().toISOString(),
-        title: "International Patient Summary",
-        author: [{ display: "SMART Patient App" }],
-        section: [
-          section("Problems", "11450-4", problems),
-          section("Allergies and intolerances", "48765-2", allergies),
-          section("Medications", "10160-0", medications),
-          section("Immunizations", "11369-6", immunizations),
-          section("Results", "30954-2", results)
-        ]
-      };
-      entries.unshift(entry(composition));
+  function medicationName(r) {
+    return codeText(r.medicationCodeableConcept) || (r.medicationReference && r.medicationReference.display) || "Medication name unavailable";
+  }
 
+  function dosage(r) {
+    var arr = r.dosageInstruction || r.dosage || [];
+    if (!Array.isArray(arr)) arr = [arr];
+    return arr.map(function(x) {
+      var dose = x.doseAndRate && x.doseAndRate[0] && x.doseAndRate[0].doseQuantity;
+      var timing = x.timing && x.timing.repeat;
+      return x.text || [dose && [dose.value, dose.unit].filter(Boolean).join(" "), timing && timing.frequency && timing.period ? timing.frequency + " per " + timing.period + " " + (timing.periodUnit || "period") : ""].filter(Boolean).join(" · ");
+    }).filter(Boolean).join("; ") || "Dose/frequency not recorded";
+  }
+
+  function clinicalCode(r) {
+    return ((r.clinicalStatus || {}).coding || []).map(function(c) {
+      return c.code;
+    });
+  }
+
+  function activeCondition(r) {
+    var c = clinicalCode(r);
+    return c.some(function(x) {
+      return ["active", "recurrence", "relapse"].includes(x);
+    });
+  }
+
+  function currentMedication(r) {
+    return ["active", "on-hold", "intended"].includes(r.status);
+  }
+
+  function allergyLine(r) {
+    var reaction = (r.reaction || []).flatMap(function(x) {
+      return x.manifestation || [];
+    }).map(codeText).filter(Boolean).join(", ");
+    return codeText(r.code) || "Allergen not recorded" + (reaction ? " · " + reaction : "");
+  }
+
+  function showSummary(d) {
+    document.getElementById("signed-out").hidden = true;
+    document.getElementById("record").hidden = false;
+    text("name", formatName(d.patient));
+    text("dob", formatBirthDate(d.patient.birthDate));
+    text("gender", d.patient.gender || "Not recorded");
+    var activeCoverage = d.coverage.filter(function(c) {
+      return c.status === "active";
+    });
+    text("insurance", statusByType.Coverage === "unavailable" ? "Data unavailable" : activeCoverage.length ? activeCoverage.map(function(c) {
+      return (c.payor || []).map(function(p) {
+        return p.display || p.reference || "";
+      }).filter(Boolean).join(", ") || codeText(c.type) || "Coverage recorded (provider not listed)";
+    }).join("; ") : "Not available in record");
+    var active = d.problems.filter(activeCondition);
+    displayList("conditions", active, function(x) {
+      return codeText(x.code) || "Condition not named";
+    }, "Condition");
+    var meds = d.medications.filter(currentMedication).map(function(x) {
       return {
-        resourceType: "Bundle",
-        type: "document",
-        timestamp: new Date().toISOString(),
-        entry: entries
+        label: medicationName(x) + " · " + dosage(x) + " (prescribed)"
+      };
+    });
+    var statements = d.statements.filter(function(x) {
+      return x.status === "active";
+    }).map(function(x) {
+      return {
+        label: medicationName(x) + " · " + dosage(x) + " (reported)"
+      };
+    });
+    displayList("medications", meds.concat(statements), function(x) {
+      return x.label;
+    }, statusByType.MedicationRequest === "unavailable" && statusByType.MedicationStatement === "unavailable" ? "MedicationRequest" : "MedicationStatement");
+    displayList("allergies", d.allergies.filter(function(x) {
+      return x.clinicalStatus ? clinicalCode(x).indexOf("inactive") < 0 : true;
+    }), function(x) {
+      var reactions = (x.reaction || []).flatMap(function(r) {
+        return r.manifestation || [];
+      }).map(codeText).filter(Boolean).join(", ");
+      return (codeText(x.code) || "Allergen not recorded") + (reactions ? " · " + reactions : " · Reaction not recorded");
+    }, "AllergyIntolerance");
+    var now = Date.now();
+    var past = d.encounters.filter(function(e) {
+      var t = e.period && (e.period.end || e.period.start);
+      return t && new Date(t).getTime() < now && e.status !== "in-progress";
+    }).sort(function(a, b) {
+      return new Date(b.period.end || b.period.start) - new Date(a.period.end || a.period.start);
+    });
+    renderVisits("visits", past, function(e) {
+      return {
+        when: e.period.end || e.period.start,
+        detail: [visitType(e), facilityName(e), "Reason: " + visitReason(e)].join(" · ")
+      };
+    }, "Encounter");
+    var future = d.appointments.filter(function(a) {
+      return ["booked", "pending", "proposed", "arrived", "checked-in"].includes(a.status) && a.start && new Date(a.start).getTime() >= now;
+    }).sort(function(a, b) {
+      return new Date(a.start) - new Date(b.start);
+    });
+    renderVisits("appointments", future, function(a) {
+      return {
+        when: a.start,
+        detail: [codeText(a.appointmentType) || codeText(a.serviceType && a.serviceType[0]) || "Appointment", (a.participant || []).map(function(p) {
+          return p.actor && (p.actor.display || p.actor.reference);
+        }).filter(Boolean).join(", ")].filter(Boolean).join(" · ")
+      };
+    }, "Appointment");
+    drawTrend(d.results, document.getElementById("trend").value);
+  }
+
+  function renderVisits(id, items, fn, type) {
+    var node = document.getElementById(id);
+    node.replaceChildren();
+    if (!items.length) {
+      var p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = statusByType[type] === "unavailable" ? "Data unavailable" : "No records available";
+      node.appendChild(p);
+      return;
+    }
+    items.slice(0, 6).forEach(function(x) {
+      var row = fn(x),
+        div = document.createElement("div"),
+        strong = document.createElement("strong"),
+        small = document.createElement("span");
+      div.className = "visit";
+      strong.textContent = formatDate(row.when) + (row.when && row.when.includes("T") ? " · " + new Date(row.when).toLocaleTimeString("en-CA", {
+        hour: "numeric",
+        minute: "2-digit"
+      }) : "");
+      small.textContent = row.detail;
+      div.append(strong, small);
+      node.appendChild(div);
+    });
+  }
+
+  function observationPoints(rows, code) {
+    return rows.filter(function(r) {
+      return (r.code && r.code.coding || []).some(function(c) {
+        return c.system === "http://loinc.org" && c.code === code;
+      });
+    }).map(function(r) {
+      var q = r.valueQuantity;
+      return {
+        date: dateOf(r),
+        value: q && q.value != null ? Number(q.value) : NaN,
+        unit: q && (q.code || q.unit)
+      };
+    }).filter(function(x) {
+      return x.date && Number.isFinite(x.value);
+    }).sort(function(a, b) {
+      return new Date(a.date) - new Date(b.date);
+    });
+  }
+
+  function drawTrend(rows, type) {
+    var series = [];
+    if (type === "weight") series = [{
+      name: "Body Weight",
+      color: "#205480",
+      points: observationPoints(rows, "29463-7").filter(function(x) {
+        return !x.unit || /kg/i.test(x.unit);
+      })
+    }];
+    else if (type === "bmi") series = [{
+      name: "BMI",
+      color: "#205480",
+      points: observationPoints(rows, "39156-5")
+    }];
+    else {
+      var bp = rows.filter(function(r) {
+        return (r.code && r.code.coding || []).some(function(c) {
+          return c.code === "85354-9";
+        });
+      });
+      [
+        ["Systolic", "8480-6", "#205480"],
+        ["Diastolic", "8462-4", "#d57b32"]
+      ].forEach(function(item) {
+        series.push({
+          name: item[0],
+          color: item[2],
+          points: bp.map(function(r) {
+            var comp = (r.component || []).find(function(c) {
+              return (c.code && c.code.coding || []).some(function(k) {
+                return k.code === item[1];
+              });
+            });
+            return {
+              date: dateOf(r),
+              value: comp && comp.valueQuantity && comp.valueQuantity.value != null ? Number(comp.valueQuantity.value) : NaN
+            };
+          }).filter(function(p) {
+            return p.date && Number.isFinite(p.value);
+          }).sort(function(a, b) {
+            return new Date(a.date) - new Date(b.date);
+          })
+        });
+      });
+    }
+    // Plot every valid FHIR measurement; no sampling or artificial data points.
+    // Limit the visual to at most ten plotted dots, keeping the most recent measurements.
+    // Blood pressure keeps systolic and diastolic paired by measurement date.
+    var availablePoints = series.flatMap(function(s) {
+      return s.points;
+    });
+    if (type === "bp") {
+      var dates = [...new Set(availablePoints.map(function(p) {
+        return p.date;
+      }))].sort().slice(-5);
+      series.forEach(function(s) {
+        s.points = s.points.filter(function(p) {
+          return dates.includes(p.date);
+        });
+      });
+    } else {
+      series.forEach(function(s) {
+        s.points = s.points.slice(-10);
+      });
+    }
+    var all = series.flatMap(function(s) {
+      return s.points;
+    });
+    var resultCount = type === "bp" ? new Set(all.map(function(p) {
+      return p.date;
+    })).size : all.length;
+    var status = document.getElementById("trend-status");
+    status.textContent = all.length ? resultCount + " recorded measurement" + (resultCount === 1 ? "" : "s") + " displayed" + (type === "bp" ? " (" + all.length + " systolic/diastolic values)" : "") + " · " + availablePoints.length + " values available in total · Synthetic data" : statusByType.Observation === "unavailable" ? "Observation data unavailable" : "No dated measurements available for this selection";
+    var canvas = document.getElementById("chart"),
+      rect = canvas.getBoundingClientRect(),
+      w = Math.max(260, rect.width),
+      h = Math.max(200, rect.height),
+      scale = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.clearRect(0, 0, w, h);
+    if (!all.length) return;
+    var left = 55,
+      right = 15,
+      top = 24,
+      bottom = 105;
+    var min = Math.min.apply(null, all.map(function(p) {
+        return p.value;
+      })),
+      max = Math.max.apply(null, all.map(function(p) {
+        return p.value;
+      }));
+    var pad = Math.max((max - min) * .15, 1);
+    min -= pad;
+    max += pad;
+    var dates = all.map(function(p) {
+        return new Date(p.date).getTime();
+      }),
+      dmin = Math.min.apply(null, dates),
+      dmax = Math.max.apply(null, dates);
+
+    function xx(p) {
+      return left + (dmax === dmin ? .5 : (new Date(p.date).getTime() - dmin) / (dmax - dmin)) * (w - left - right);
+    }
+
+    function yy(v) {
+      return top + (max - v) / (max - min) * (h - top - bottom);
+    }
+    ctx.font = "12px system-ui";
+    ctx.strokeStyle = "#dbe3ed";
+    ctx.fillStyle = "#526479";
+    for (var i = 0; i <= 4; i++) {
+      var v = min + (max - min) * i / 4,
+        y = yy(v);
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(w - right, y);
+      ctx.stroke();
+      ctx.fillText(v.toFixed(1), 5, y + 4);
+    } // One vertically rotated DD-MMM-YYYY label for each distinct plotted date.
+    var plottedDates = [...new Set(all.map(function(p) {
+      return p.date.slice(0, 10);
+    }))].sort();
+    plottedDates.forEach(function(day) {
+      var dt = new Date(day + "T12:00:00Z");
+      if (isNaN(dt.getTime())) return;
+      var label = day.slice(8, 10) + "-" + dt.toLocaleString("en-US", {
+        month: "short",
+        timeZone: "UTC"
+      }) + "-" + day.slice(0, 4);
+      var x = xx({
+        date: day + "T12:00:00Z"
+      });
+      ctx.save();
+      ctx.translate(x, h - 9);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#526479";
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    });
+    series.forEach(function(s, j) {
+      ctx.strokeStyle = s.color;
+      ctx.fillStyle = s.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      s.points.forEach(function(p, i) {
+        var x = xx(p),
+          y = yy(p.value);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      s.points.forEach(function(p) {
+        ctx.beginPath();
+        ctx.arc(xx(p), yy(p.value), 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      if (series.length > 1) {
+        ctx.fillText(s.name, left + j * 110, 13);
+      }
+    });
+  }
+  window.addEventListener("resize", function() {
+    if (summary) drawTrend(summary.results, document.getElementById("trend").value);
+  });
+  async function createHealthLink(data) {
+    var status = document.getElementById("share-status");
+    status.textContent = "Encrypting the summary…";
+    var jose = await import("https://cdn.jsdelivr.net/npm/jose@4.15.5/+esm");
+    var bundle = ipsBundle(data);
+    var keyBytes = crypto.getRandomValues(new Uint8Array(32));
+    var key = base64url(keyBytes);
+    var token = await new jose.CompactEncrypt(new TextEncoder().encode(JSON.stringify(bundle)))
+      .setProtectedHeader({
+        alg: "dir",
+        enc: "A256GCM",
+        cty: "application/fhir+json"
+      })
+      .encrypt(keyBytes);
+
+    status.textContent = "Hosting the encrypted file…";
+    var created = await fetch("https://api.vaxx.link/api/shl", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: "{}"
+    });
+    if (!created.ok) throw new Error("Could not create a health link (" + created.status + ").");
+    var shl = await created.json();
+    var uploaded = await fetch("https://api.vaxx.link/api/shl/" + encodeURIComponent(shl.id) + "/file", {
+      method: "POST",
+      headers: {
+        "content-type": "application/fhir+json",
+        authorization: "Bearer " + shl.managementToken
+      },
+      body: token
+    });
+    if (!uploaded.ok) throw new Error("Could not host the encrypted summary (" + uploaded.status + ").");
+
+    var payload = {
+      url: "https://api.vaxx.link/api/shl/" + shl.id,
+      key: key,
+      label: "International Patient Summary"
+    };
+    var shlink = "shlink:/" + base64url(JSON.stringify(payload));
+    var viewer = "https://viewer.tcpdev.org/shlink.html#" + shlink;
+
+    var box = document.getElementById("share-link");
+    box.hidden = false;
+    box.value = viewer;
+    await drawQr(viewer);
+    status.textContent = "Scan this code, or copy the link.";
+  }
+
+  function drawQr(text) {
+    var holder = document.getElementById("qr");
+    holder.style.display = "block";
+    holder.textContent = "";
+    new QRCode(holder, {
+      text: text,
+      width: 240,
+      height: 240,
+      correctLevel: QRCode.CorrectLevel.L
+    });
+  }
+
+  function ipsBundle(data) {
+    var patient = data.patient;
+    var entries = [entry(patient)];
+    var problems = data.problems.map(entry);
+    var allergies = data.allergies.map(entry);
+    var medications = data.medications.map(entry);
+    var immunizations = data.immunizations.map(entry);
+    var results = data.results.map(entry);
+    entries = entries.concat(problems, allergies, medications, immunizations, results);
+
+    var composition = {
+      resourceType: "Composition",
+      status: "final",
+      type: loinc("60591-5", "Patient summary Document"),
+      subject: {
+        reference: "urn:uuid:" + patient.id
+      },
+      date: new Date().toISOString(),
+      title: "International Patient Summary",
+      author: [{
+        display: "SMART Patient App"
+      }],
+      section: [
+        section("Problems", "11450-4", problems),
+        section("Allergies and intolerances", "48765-2", allergies),
+        section("Medications", "10160-0", medications),
+        section("Immunizations", "11369-6", immunizations),
+        section("Results", "30954-2", results)
+      ]
+    };
+    entries.unshift(entry(composition));
+
+    return {
+      resourceType: "Bundle",
+      type: "document",
+      timestamp: new Date().toISOString(),
+      entry: entries
+    };
+  }
+
+  function entry(resource) {
+    if (!resource.id) resource.id = crypto.randomUUID();
+    return {
+      fullUrl: "urn:uuid:" + resource.id,
+      resource: resource
+    };
+  }
+
+  function section(title, code, entries) {
+    var section = {
+      title: title,
+      code: loinc(code, title)
+    };
+    if (entries.length) {
+      section.entry = entries.map(function(item) {
+        return {
+          reference: item.fullUrl
+        };
+      });
+    } else {
+      section.emptyReason = {
+        text: "No information available"
       };
     }
+    return section;
+  }
 
-    function entry(resource) {
-      if (!resource.id) resource.id = crypto.randomUUID();
-      return { fullUrl: "urn:uuid:" + resource.id, resource: resource };
-    }
+  function loinc(code, display) {
+    return {
+      coding: [{
+        system: "http://loinc.org",
+        code: code,
+        display: display
+      }]
+    };
+  }
 
-    function section(title, code, entries) {
-      var section = { title: title, code: loinc(code, title) };
-      if (entries.length) {
-        section.entry = entries.map(function (item) { return { reference: item.fullUrl }; });
-      } else {
-        section.emptyReason = { text: "No information available" };
-      }
-      return section;
-    }
+  function base64url(value) {
+    var bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+    var binary = "";
+    bytes.forEach(function(byte) {
+      binary += String.fromCharCode(byte);
+    });
+    return btoa(binary).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  }
 
-    function loinc(code, display) {
-      return { coding: [{ system: "http://loinc.org", code: code, display: display }] };
-    }
-
-    function base64url(value){var bytes=typeof value==="string"?new TextEncoder().encode(value):value;var binary="";bytes.forEach(function(byte){binary+=String.fromCharCode(byte);});return btoa(binary).replace(/=+$/g,"").replace(/\+/g,"-").replace(/\//g,"_");}
-function showError(error){var node=document.getElementById("error");node.hidden=false;node.textContent=error&&error.message||String(error);}
+  function showError(error) {
+    var node = document.getElementById("error");
+    node.hidden = false;
+    node.textContent = error && error.message || String(error);
+  }
 </script></body></html>
